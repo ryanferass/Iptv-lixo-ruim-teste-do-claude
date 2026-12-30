@@ -1,0 +1,1 @@
+# Iptv-lixo-ruim-teste-do-claude
