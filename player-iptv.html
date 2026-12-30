@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sintonia, TV ao vivo</title>
+<style>
+:root{--bg:#eef1f8;--card:#fff;--tx:#151a35;--mut:#5d6486;--ac:#3d45c9;--ln:#d5daea;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#12152b;--card:#1c2040;--tx:#eef0ff;--mut:#a3a9d0;--ac:#8c93ff;--ln:#31376a;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:12px;display:grid;gap:14px}
+@media(min-width:800px){main{grid-template-columns:3fr 2fr;align-items:start}.tela{position:sticky;top:12px}}
+.tela{min-width:0}
+video{width:100%;aspect-ratio:16/9;background:#000;border-radius:10px}
+.barras{height:6px;background:linear-gradient(90deg,#ddd 0 14%,#dd0 0 28%,#0cc 0 43%,#0b0 0 57%,#c0c 0 71%,#c22 0 86%,#22c 0)}
+h1{font-size:1.4rem;margin:0 0 8px}
+#status{color:var(--mut)}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--ln);border-radius:8px;padding:10px}
+.filtros{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.filtros input{grid-column:1/-1}
+ul{list-style:none;padding:0;margin:10px 0}
+li{display:flex;gap:6px;margin-bottom:6px}
+li button{cursor:pointer}
+.canal{flex:1;display:flex;gap:10px;align-items:center;text-align:left;min-width:0;overflow-wrap:anywhere}
+.canal.ativo{border-color:var(--ac);box-shadow:inset 4px 0 var(--ac)}
+.canal img{width:40px;height:30px;object-fit:contain}
+#mais{width:100%}
+</style>
+</head>
+<body>
+<div class="barras"></div>
+<main>
+<section class="tela">
+  <h1 id="nome">Sintonia</h1>
+  <video id="video" controls playsinline></video>
+  <p id="status" role="status">Escolha um canal na lista.</p>
+</section>
+<section>
+  <div class="filtros">
+    <input id="busca" type="search" placeholder="Buscar canal" aria-label="Buscar canal">
+    <select id="pais" aria-label="País">
+      <option value="br">Brasil</option><option value="pt">Portugal</option>
+      <option value="us">Estados Unidos</option><option value="ar">Argentina</option>
+      <option value="mx">México</option><option value="es">Espanha</option>
+      <option value="fr">França</option><option value="it">Itália</option>
+      <option value="de">Alemanha</option><option value="uk">Reino Unido</option>
+      <option value="jp">Japão</option>
+    </select>
+    <select id="cat" aria-label="Categoria"></select>
+  </div>
+  <p><label>Abrir lista .m3u salva <input id="arquivo" type="file"></label></p>
+  <ul id="lista"></ul>
+  <button id="mais" hidden>Mostrar mais canais</button>
+</section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video');
+let aviso = 'Carregando canais…', canais = [], limite = 80, hls, atual, pedido = 0, favs = [];
+try { favs = JSON.parse(localStorage.getItem('favs')) || []; } catch {}
+
+function lerM3U(texto) {
+  const saida = []; let c;
+  for (const linha of texto.split(/\r?\n/)) {
+    if (linha.startsWith('#EXTINF')) {
+      const attr = n => (linha.match(new RegExp(n + '="([^"]*)"')) || [])[1] || '';
+      c = { nome: linha.replace(/^.*",/, '').replace(/^#EXTINF:[^,]*,/, ''),
+            logo: attr('tvg-logo'), cats: attr('group-title').split(';').filter(Boolean) };
+    } else if (c && linha && !linha.startsWith('#')) {
+      c.url = linha.trim(); saida.push(c); c = null;
+    }
+  }
+  return saida;
+}
+
+async function carregar() {
+  const meu = ++pedido;
+  canais = []; aviso = 'Carregando canais…'; $('lista').textContent = aviso; $('mais').hidden = true;
+  try {
+    const r = await fetch(`https://iptv-org.github.io/iptv/countries/${$('pais').value}.m3u`);
+    if (!r.ok) throw new Error('erro ' + r.status);
+    const texto = await r.text();
+    if (meu !== pedido) return;
+    canais = lerM3U(texto);
+    if (!canais.length) throw new Error('lista vazia');
+    const cats = [...new Set(canais.flatMap(c => c.cats))].sort();
+    $('cat').replaceChildren(new Option('Todas as categorias', ''), new Option('Favoritos', '*'),
+      ...cats.map(x => new Option(x, x)));
+    limite = 80; mostrar();
+  } catch (e) {
+    if (meu === pedido) { aviso = `A lista não foi baixada (${e.message}). Abra o arquivo no navegador, fora do chat, ou use o botão para abrir uma lista salva.`; $('lista').textContent = aviso; }
+  }
+}
+
+function mostrar() {
+  if (!canais.length) { $('lista').textContent = aviso; return; }
+  const q = $('busca').value.toLowerCase(), cat = $('cat').value;
+  const achados = canais.filter(c => c.nome.toLowerCase().includes(q) &&
+    (!cat || (cat === '*' ? favs.includes(c.url) : c.cats.includes(cat))));
+  $('lista').replaceChildren(...achados.slice(0, limite).map(c => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.className = 'canal' + (c.url === atual ? ' ativo' : '');
+    if (c.logo) {
+      const i = new Image(); i.loading = 'lazy'; i.alt = ''; i.src = c.logo;
+      i.onerror = () => i.remove(); b.append(i);
+    }
+    b.append(c.nome);
+    b.onclick = () => tocar(c);
+    const f = document.createElement('button');
+    const fav = favs.includes(c.url);
+    f.textContent = fav ? '★' : '☆';
+    f.setAttribute('aria-label', fav ? 'Remover dos favoritos' : 'Favoritar');
+    f.onclick = () => {
+      favs = fav ? favs.filter(u => u !== c.url) : [...favs, c.url];
+      try { localStorage.setItem('favs', JSON.stringify(favs)); } catch {}
+      mostrar();
+    };
+    li.append(b, f); return li;
+  }));
+  if (!achados.length) $('lista').textContent = 'Nenhum canal encontrado.';
+  $('mais').hidden = achados.length <= limite;
+}
+
+function tocar(c) {
+  atual = c.url; mostrar();
+  $('nome').textContent = c.nome;
+  $('status').textContent = 'Conectando…';
+  if (hls) { hls.destroy(); hls = null; }
+  const falhou = () => $('status').textContent = 'Este canal não respondeu (fora do ar ou bloqueado). Tente outro.';
+  video.onerror = falhou;
+  video.onplaying = () => $('status').textContent = 'Ao vivo';
+  const play = () => video.play().catch(() => $('status').textContent = 'Toque no play para assistir.');
+  if (window.Hls && Hls.isSupported() && c.url.includes('.m3u8')) {
+    hls = new Hls();
+    hls.on(Hls.Events.ERROR, (e, d) => { if (d.fatal) { hls.destroy(); hls = null; falhou(); } });
+    hls.on(Hls.Events.MANIFEST_PARSED, play);
+    hls.loadSource(c.url); hls.attachMedia(video);
+  } else {
+    video.src = c.url; play();
+  }
+  if (innerWidth < 800) scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+$('pais').onchange = () => { $('busca').value = ''; carregar(); };
+$('busca').oninput = $('cat').onchange = () => { limite = 80; mostrar(); };
+$('mais').onclick = () => { limite += 80; mostrar(); };
+$('arquivo').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  ++pedido; canais = lerM3U(await f.text());
+  aviso = 'Esse arquivo não tem canais.';
+  $('cat').replaceChildren(new Option('Todas as categorias', ''), new Option('Favoritos', '*'),
+    ...[...new Set(canais.flatMap(c => c.cats))].sort().map(x => new Option(x, x)));
+  $('busca').value = ''; limite = 80; mostrar();
+};
+carregar();
+</script>
+</body>
+</html>
